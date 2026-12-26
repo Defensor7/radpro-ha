@@ -9,7 +9,11 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
@@ -371,7 +375,7 @@ class RadProConfigFlow(ConfigFlow, domain=DOMAIN):
         return RadProOptionsFlow()
 
 
-class RadProOptionsFlow(OptionsFlow):
+class RadProOptionsFlow(OptionsFlowWithReload):
     """Handle options flow for RadPro.
     
     Note: config_entry is provided by the base class as a property.
