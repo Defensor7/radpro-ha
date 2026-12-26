@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import glob
 import logging
+import os
 
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import discovery
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers import config_validation as cv
@@ -51,18 +53,25 @@ CONFIG_SCHEMA = vol.Schema(
 
 
 def _candidate_ports() -> list[str]:
-    """Get list of candidate serial ports (blocking, run in executor)."""
+    """Get list of candidate serial ports (blocking, run in executor).
+
+    Prefers stable /dev/serial/by-id/* symlinks over raw /dev/tty* nodes when
+    both point to the same underlying device.
+    """
     ports = []
+    ports += sorted(glob.glob("/dev/serial/by-id/*"))
     ports += sorted(glob.glob("/dev/ttyACM*"))
     ports += sorted(glob.glob("/dev/ttyUSB*"))
     # Also check macOS serial ports
     ports += sorted(glob.glob("/dev/cu.usbmodem*"))
     ports += sorted(glob.glob("/dev/cu.usbserial*"))
-    # Remove duplicates while preserving order
-    seen, out = set(), []
+    # Remove duplicates pointing to the same device while preserving order
+    seen_real: set[str] = set()
+    out: list[str] = []
     for p in ports:
-        if p not in seen:
-            seen.add(p)
+        real = os.path.realpath(p)
+        if real not in seen_real:
+            seen_real.add(real)
             out.append(p)
     return out
 
@@ -165,8 +174,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if str(port).lower() == "auto":
         detected = await _auto_detect_port(hass, baudrate)
         if not detected:
-            _LOGGER.error("RadPro device not found during auto-detection")
-            return False
+            raise ConfigEntryNotReady("RadPro device not found during auto-detection")
         port = detected
         _LOGGER.info("Auto-detected RadPro device on port: %s", port)
 
@@ -179,10 +187,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             sensitivity_interval=DEFAULT_SENSITIVITY_INTERVAL,
             deviceinfo_interval=DEFAULT_DEVICEINFO_INTERVAL,
             entry_id=entry.entry_id,
+            entry=entry,
         )
+    except ConfigEntryNotReady:
+        raise
     except Exception as err:
-        _LOGGER.error("Failed to initialize RadPro: %s", err)
-        return False
+        raise ConfigEntryNotReady(
+            f"Failed to initialize RadPro on {port}: {err}"
+        ) from err
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -200,6 +212,7 @@ async def _setup_coordinator(
     sensitivity_interval: int,
     deviceinfo_interval: int,
     entry_id: str,
+    entry: ConfigEntry | None = None,
 ) -> RadProCoordinator:
     """Set up the coordinator."""
     io = RadProIO(port, baudrate=baudrate)
@@ -213,15 +226,22 @@ async def _setup_coordinator(
 
     hass.data[DOMAIN][entry_id] = coordinator
 
-    await coordinator.async_setup()
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_setup()
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        await coordinator.async_close()
+        hass.data[DOMAIN].pop(entry_id, None)
+        raise
 
     async def async_stop_handler(event):
         """Close serial port when Home Assistant stops."""
         _LOGGER.debug("Closing RadPro serial connection")
         await coordinator.async_close()
 
-    hass.bus.async_listen_once("homeassistant_stop", async_stop_handler)
+    unsub = hass.bus.async_listen_once("homeassistant_stop", async_stop_handler)
+    if entry is not None:
+        entry.async_on_unload(unsub)
 
     return coordinator
 
@@ -231,8 +251,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
     if unload_ok:
-        coordinator: RadProCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
-        await coordinator.async_close()
+        coordinator: RadProCoordinator | None = hass.data[DOMAIN].pop(
+            entry.entry_id, None
+        )
+        if coordinator is not None:
+            await coordinator.async_close()
 
     return unload_ok
 

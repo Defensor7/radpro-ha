@@ -14,6 +14,18 @@
           "baudrate": "Serial port speed (default: 115200)",
           "scan_interval": "How often to poll the device (seconds)"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure RadPro Device",
+        "description": "Update serial port settings for your RadPro radiation detector.\n\nDiscovered serial ports: {discovered_ports}",
+        "data": {
+          "port": "Serial Port",
+          "baudrate": "Baudrate"
+        },
+        "data_description": {
+          "port": "Select a serial port (prefer /dev/serial/by-id/...) or enter manually. Use 'auto' for auto-detection.",
+          "baudrate": "Serial port speed (default: 115200)"
+        }
       }
     },
     "error": {
@@ -21,7 +33,9 @@
       "unknown": "An unknown error occurred"
     },
     "abort": {
-      "already_configured": "This RadPro device is already configured"
+      "already_configured": "This RadPro device is already configured",
+      "reconfigure_successful": "Reconfiguration was successful",
+      "unique_id_mismatch": "The connected device does not match the configured RadPro device"
     }
   },
   "options": {
